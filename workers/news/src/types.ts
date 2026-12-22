@@ -1,6 +1,8 @@
 export interface Env {
   DB: D1Database;
   AI: Ai;
+  /** Better Stack heartbeat URL (a Worker secret). Pinged when a run saves a new article. */
+  HEARTBEAT_URL?: string;
 }
 
 /** One parsed, not-yet-deduped item read off a feed. */

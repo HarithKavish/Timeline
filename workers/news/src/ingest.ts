@@ -60,14 +60,36 @@ export async function runIngest(env: Env): Promise<void> {
     perOutlet.map(({ outlet, items }) => items.map((item) => ({ outlet, item }))),
   );
 
+  let saved = 0;
   for (const { outlet, item } of queue) {
     try {
-      await processItem(env, outlet, item);
+      if (await processItem(env, outlet, item)) {
+        saved++;
+        // Ping on the first save, not after the loop: a run that ends on the
+        // subrequest budget would have no fetch left to ping with.
+        if (saved === 1) await pingHeartbeat(env);
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`[news-ingest] ${outlet.id} item failed:`, message);
       if (message.includes('Too many subrequests')) break; // budget exhausted — remaining items retry next cycle
     }
+  }
+}
+
+/**
+ * Tells the uptime monitor that a new article reached the database. Silence
+ * for longer than the heartbeat's period means ingest has stopped, which a
+ * full database caused once without any visible error (every item's write
+ * failed inside the per-item catch above). Optional: no URL, no ping.
+ */
+async function pingHeartbeat(env: Env): Promise<void> {
+  const url = env.HEARTBEAT_URL;
+  if (!url || !url.startsWith('https://')) return;
+  try {
+    await fetch(url, { method: 'GET', signal: AbortSignal.timeout(5_000) });
+  } catch (error) {
+    console.error('[news-ingest] heartbeat ping failed:', error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -108,11 +130,11 @@ async function processItem(
   env: Env,
   outlet: Outlet,
   item: { title: string; link: string; summary: string | null; publishedAt: string | null },
-): Promise<void> {
+): Promise<boolean> {
   const db = env.DB;
   const url = canonicalizeUrl(item.link);
   const id = await hashId(url);
-  if (await articleExists(db, id)) return;
+  if (await articleExists(db, id)) return false;
 
   // Only outlets tagged non-English pay for a translation call — known-
   // English outlets (the large majority) never spend a call they don't need.
@@ -139,7 +161,7 @@ async function processItem(
     // Embedding failed — can't compare against anything, so the safest
     // outcome is a standalone topic rather than dropping the article.
     await createTopic(db, crypto.randomUUID(), crypto.randomUUID(), article, [], displayTitle, outlet.category);
-    return;
+    return true;
   }
 
   const candidateTopics = await getCandidateTopics(db, outlet.category, now);
@@ -157,7 +179,7 @@ async function processItem(
     });
     const headline = opening?.text ?? displayTitle;
     await createTopic(db, crypto.randomUUID(), crypto.randomUUID(), article, embedding, headline, outlet.category);
-    return;
+    return true;
   }
 
   const entries = await getThreadEntries(db, topicMatch.topicId);
@@ -166,7 +188,7 @@ async function processItem(
   if (entryMatch && entryMatch.score >= DIRECT_DUPLICATE_THRESHOLD) {
     // High-confidence corroboration — no ambiguity worth spending an LLM call on.
     await addCorroboratingArticle(db, topicMatch.topicId, entryMatch.entryId, article);
-    return;
+    return true;
   }
 
   const result = await generateNarrative(
@@ -182,4 +204,5 @@ async function processItem(
     const headline = result?.text ?? displayTitle;
     await addThreadEntry(db, topicMatch.topicId, crypto.randomUUID(), article, embedding, headline);
   }
+  return true;
 }
