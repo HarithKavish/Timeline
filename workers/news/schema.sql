@@ -63,3 +63,5 @@ CREATE INDEX IF NOT EXISTS idx_thread_entries_topic ON thread_entries(topic_id);
 CREATE INDEX IF NOT EXISTS idx_articles_topic ON articles(topic_id);
 CREATE INDEX IF NOT EXISTS idx_articles_thread_entry ON articles(thread_entry_id);
 CREATE INDEX IF NOT EXISTS idx_articles_outlet ON articles(outlet_id);
+-- Topics that still carry an embedding; see src/retention.ts.
+CREATE INDEX IF NOT EXISTS idx_topics_with_vector ON topics(last_updated_at) WHERE centroid_json <> '[]';
