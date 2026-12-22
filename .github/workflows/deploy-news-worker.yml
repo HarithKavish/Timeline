@@ -1,9 +1,14 @@
 name: Deploy news Worker
 
-# The timeline-news Worker (workers/news) deploys from main through this workflow, not by hand,
-# so what is live is always a commit on main and the run log says which one. A pull request
-# that touches the Worker gets a type-check and a dry-run build instead, so a bundle that will
-# not build is caught before it reaches main.
+# The timeline-news Worker (workers/news) deploys from main, not by hand, so what is live is
+# always a commit on main and the run log says which one. A pull request that touches the
+# Worker gets a type-check and a dry-run build instead, so a bundle that will not build is
+# caught before it reaches main.
+#
+# The CI fleet (.fleet/pipeline.json, HarithKavish/ci) deploys main while the repository variable
+# DEPLOY_VIA is "fleet". This workflow's deploy job is then the backup: a push skips it, so main
+# is never deployed twice, and a manual run (Actions > Deploy news Worker > Run workflow) still
+# deploys. If the fleet is down, run it by hand or delete DEPLOY_VIA.
 #
 # D1 migrations are not applied here: the deploy token can publish Workers but cannot change
 # the database. Apply a new migration (workers/news/migrations) before merging code that needs it.
@@ -50,8 +55,12 @@ jobs:
 
   deploy:
     # Only main is production. A manual run from any other branch does nothing, so an unmerged
-    # branch can never end up serving the news API.
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # branch can never end up serving the news API. A push deploys only when the fleet does not
+    # (see DEPLOY_VIA at the top).
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && vars.DEPLOY_VIA != 'fleet'))
     runs-on: ubuntu-latest
     defaults:
       run:
