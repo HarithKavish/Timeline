@@ -106,6 +106,7 @@ Upgrading an existing database? Apply migrations in order, in addition to
 npx wrangler d1 execute timeline-news --remote --file=./migrations/0001_add_category.sql
 npx wrangler d1 execute timeline-news --remote --file=./migrations/0002_reset_for_embeddings.sql
 npx wrangler d1 execute timeline-news --remote --file=./migrations/0003_add_title_translation.sql
+npx wrangler d1 execute timeline-news --remote --file=./migrations/0004_partial_index_for_vector_pruning.sql
 ```
 
 0002 clears `articles`/`thread_entries`/`topics` — the switch from
@@ -124,6 +125,22 @@ binding = "AI"
 
 No separate account or API key: Workers AI is available to every Cloudflare
 account this worker is already deployed to.
+
+## Retention
+
+The free plan caps a D1 database at 500 MB. Once an hour, before ingest,
+`src/retention.ts`:
+
+- empties the embedding vectors of topics idle for more than 7 days
+  (`VECTOR_RETENTION_DAYS`). Vectors are only compared for topics active in
+  the last 4 days, and they were ~88% of the database when it filled up on
+  2026-12-09;
+- keeps the newest N topics per category (`KEEP_TOPICS_PER_CATEGORY`:
+  international 8,000, national 4,000, state 4,000, district 2,000, city
+  1,000, about three months each) and deletes older topics with their thread
+  entries and articles, at most 50 per category per run.
+
+Change the numbers in `src/retention.ts`.
 
 ## Deploy
 
